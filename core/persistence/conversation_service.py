@@ -33,18 +33,47 @@ class PostgresConversationService:
     def history(self,conversation_id):
         return self.get(conversation_id).messages
 
-    def _append(self,cid,msg):
+    def _insert(self,cur,cid,msg):
+        cur.execute("INSERT INTO conversation_messages(id,conversation_id,owner_id,role,content,created_at) VALUES (%s,%s,%s,%s,%s,%s)",(msg.id,cid,self.owner_id,msg.role.value,msg.content,msg.created_at))
+
+    def send(self,conversation_id,user_message,request_key=None):
+        from uuid import UUID
+        key=UUID(str(request_key)) if request_key is not None else uuid4()
+        msg=Message(MessageRole.USER,user_message)
+        turn=uuid4()
         with self.database.transaction(self.owner_id) as conn, conn.cursor() as cur:
-            cur.execute("UPDATE conversations SET updated_at=clock_timestamp() WHERE id=%s AND owner_id=%s AND status='active' RETURNING id",(cid,self.owner_id))
+            cur.execute("UPDATE conversations SET updated_at=clock_timestamp() WHERE id=%s AND owner_id=%s AND status='active' RETURNING id",(conversation_id,self.owner_id))
             if cur.fetchone() is None:
                 raise KeyError("Active conversation not found.")
-            cur.execute("INSERT INTO conversation_messages(id,conversation_id,owner_id,role,content,created_at) VALUES (%s,%s,%s,%s,%s,%s)",(msg.id,cid,self.owner_id,msg.role.value,msg.content,msg.created_at))
-
-    def send(self,conversation_id,user_message):
-        msg=Message(MessageRole.USER,user_message)
-        self._append(conversation_id,msg)
+            cur.execute("""SELECT t.state,u.content,m.id,m.role,m.content,m.created_at
+                FROM conversation_turns t JOIN conversation_messages u ON u.id=t.user_message_id
+                JOIN conversation_messages m ON m.id=coalesce(t.reply_message_id,t.user_message_id)
+                WHERE t.conversation_id=%s AND t.owner_id=%s AND t.request_key=%s""",(conversation_id,self.owner_id,key))
+            row=cur.fetchone()
+            if row:
+                state,original,mid,role,content,at=row
+                if original!=user_message:
+                    raise ValueError("Idempotency key reused with different content")
+                if state not in ('completed','accepted'):
+                    raise RuntimeError("Turn unresolved; no automatic retry")
+                return ConversationReply(conversation_id,Message(MessageRole(role),content,id=mid,created_at=at),state=='completed','completed' if state=='completed' else 'accepted_pending_provider')
+            cur.execute("SELECT 1 FROM conversation_turns WHERE conversation_id=%s AND state IN ('processing','uncertain')",(conversation_id,))
+            if cur.fetchone():
+                raise RuntimeError("Conversation has an unresolved turn")
+            self._insert(cur,conversation_id,msg)
+            cur.execute("INSERT INTO conversation_turns(id,conversation_id,owner_id,request_key,user_message_id,state) VALUES (%s,%s,%s,%s,%s,%s)",(turn,conversation_id,self.owner_id,key,msg.id,'processing' if self._provider else 'accepted'))
         if self._provider is None:
             return ConversationReply(conversation_id,msg,False,"accepted_pending_provider")
-        reply=Message(MessageRole.ASSISTANT,self._provider.respond(self.get(conversation_id,recent=True),msg))
-        self._append(conversation_id,reply)
-        return ConversationReply(conversation_id,reply,True,"completed")
+        try:
+            reply=Message(MessageRole.ASSISTANT,self._provider.respond(self.get(conversation_id,recent=True),msg))
+            with self.database.transaction(self.owner_id) as conn, conn.cursor() as cur:
+                self._insert(cur,conversation_id,reply)
+                cur.execute("UPDATE conversation_turns SET state='completed',reply_message_id=%s WHERE id=%s AND state='processing' RETURNING id",(reply.id,turn))
+                if cur.fetchone() is None:
+                    raise RuntimeError("Turn completion conflict")
+                cur.execute("UPDATE conversations SET updated_at=clock_timestamp() WHERE id=%s",(conversation_id,))
+            return ConversationReply(conversation_id,reply,True,"completed")
+        except Exception:
+            with self.database.transaction(self.owner_id) as conn, conn.cursor() as cur:
+                cur.execute("UPDATE conversation_turns SET state='uncertain' WHERE id=%s AND state='processing'",(turn,))
+            raise

@@ -120,6 +120,7 @@ class ConversationResponse(BaseModel):
 
 class MessageRequest(BaseModel):
     content: str = Field(min_length=1)
+    request_key: UUID | None = None
 
 
 class MessageResponse(BaseModel):
@@ -234,7 +235,13 @@ def send_message(conversation_id: UUID, request: MessageRequest, owner: UUID = D
     trace = observability.start_trace()
     try:
         require_owner(conversation_service.get(conversation_id).user_id, owner)
-        r = conversation_service.send(conversation_id, request.content)
+        if request.request_key is not None:
+            from core.persistence.conversation_service import PostgresConversationService
+            if not isinstance(conversation_service, PostgresConversationService):
+                raise ValueError('Idempotency requires persistent runtime')
+            r = conversation_service.send(conversation_id, request.content, request_key=request.request_key)
+        else:
+            r = conversation_service.send(conversation_id, request.content)
         observability.end_trace(trace, success=True)
         return MessageResponse(
             conversation_id=r.conversation_id, role=r.message.role.value,

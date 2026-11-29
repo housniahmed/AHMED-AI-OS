@@ -15,3 +15,6 @@ GRANT SELECT, INSERT, UPDATE ON security_permissions TO ahmed_runtime;
 GRANT SELECT, INSERT ON conversations, conversation_messages TO ahmed_runtime;
 GRANT UPDATE (updated_at) ON conversations TO ahmed_runtime;
 GRANT USAGE ON SEQUENCE conversation_messages_seq_seq TO ahmed_runtime;
+
+GRANT SELECT, INSERT ON conversation_turns TO ahmed_runtime;
+GRANT UPDATE (state,reply_message_id) ON conversation_turns TO ahmed_runtime;
