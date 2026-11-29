@@ -77,3 +77,29 @@ class PostgresConversationService:
             with self.database.transaction(self.owner_id) as conn, conn.cursor() as cur:
                 cur.execute("UPDATE conversation_turns SET state='uncertain' WHERE id=%s AND state='processing'",(turn,))
             raise
+
+    def unresolved(self,conversation_id):
+        with self.database.transaction(self.owner_id) as conn, conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM conversations WHERE id=%s AND owner_id=%s",(conversation_id,self.owner_id))
+            if cur.fetchone() is None:
+                raise KeyError("Conversation not found.")
+            cur.execute("SELECT id,request_key,state,user_message_id,created_at FROM conversation_turns WHERE conversation_id=%s AND owner_id=%s AND state IN ('processing','uncertain') ORDER BY created_at,id",(conversation_id,self.owner_id))
+            return [dict(zip(('id','request_key','state','user_message_id','created_at'),row)) for row in cur.fetchall()]
+
+    def history_page(self,conversation_id,limit=50,before=None):
+        if type(limit) is not int or not 1<=limit<=100:
+            raise ValueError("Invalid page size")
+        if before is not None and (type(before) is not int or before<=0):
+            raise ValueError("Invalid cursor")
+        with self.database.transaction(self.owner_id) as conn, conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM conversations WHERE id=%s AND owner_id=%s",(conversation_id,self.owner_id))
+            if cur.fetchone() is None:
+                raise KeyError("Conversation not found.")
+            sql="SELECT seq,id,role,content,created_at FROM conversation_messages WHERE conversation_id=%s AND owner_id=%s"
+            params=[conversation_id,self.owner_id]
+            if before is not None:
+                sql+=" AND seq<%s"
+                params.append(before)
+            cur.execute(sql+" ORDER BY seq DESC LIMIT %s",params+[limit+1])
+            rows=cur.fetchall()
+        return {"messages":[Message(MessageRole(role),content,id=mid,created_at=at) for seq,mid,role,content,at in reversed(rows[:limit])],"next_before":rows[limit-1][0] if len(rows)>limit else None}
