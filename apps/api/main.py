@@ -325,3 +325,30 @@ def readiness():
     # Persistent services are not wired yet: never advertise production readiness.
     return {"status": "staging", "database_connected": True,
             "production_ready": False, "storage": "mixed" if os.getenv("AHMED_RUNTIME_BACKEND") == "postgres" or os.getenv("AHMED_IDENTITY_BACKEND") == "postgres" else "in-memory application services"}
+
+
+@app.get("/v1/conversations/{conversation_id}/unresolved", tags=["conversation"])
+def inspect_unresolved_turns(conversation_id: UUID, owner: UUID = Depends(authenticated_owner)):
+    from core.persistence.conversation_service import PostgresConversationService
+    if not isinstance(conversation_service, PostgresConversationService):
+        raise HTTPException(status_code=501, detail="Persistent runtime required")
+    if conversation_service.owner_id != owner:
+        raise HTTPException(status_code=403, detail="Wrong owner")
+    try:
+        return conversation_service.unresolved(conversation_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Conversation not found") from exc
+
+@app.get("/v1/conversations/{conversation_id}/history-page", tags=["conversation"])
+def get_history_page(conversation_id: UUID, limit: int = 50, before: int | None = None, owner: UUID = Depends(authenticated_owner)):
+    from core.persistence.conversation_service import PostgresConversationService
+    if not isinstance(conversation_service, PostgresConversationService):
+        raise HTTPException(status_code=501, detail="Persistent runtime required")
+    if conversation_service.owner_id != owner:
+        raise HTTPException(status_code=403, detail="Wrong owner")
+    try:
+        return conversation_service.history_page(conversation_id,limit,before)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Conversation not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
