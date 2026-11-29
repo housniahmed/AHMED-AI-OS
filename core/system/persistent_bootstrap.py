@@ -29,8 +29,8 @@ def check_schema(db,root=Path("database")):
             WHERE n.nspname='public' AND c.relname=ANY(%s)
             AND c.relrowsecurity AND c.relforcerowsecurity
             AND NOT pg_has_role(current_user,c.relowner,'MEMBER')""",
-            (['user_context','memories','goals','projects','approval_ledger','approval_events','security_permissions','conversations','conversation_messages'],))
-        if cur.fetchone()[0]!=9:
+            (['user_context','memories','goals','projects','approval_ledger','approval_events','security_permissions','conversations','conversation_messages','conversation_turns'],))
+        if cur.fetchone()[0]!=10:
             raise RuntimeError("runtime table ownership or RLS configuration unsafe")
         cur.execute("SELECT version,checksum FROM schema_migrations")
         if dict(cur.fetchall()) != expected:
