@@ -1,0 +1,6 @@
+# Recovery acceptance
+Baseline PR23 CI runs 46256514915 and 46256510550 succeeded at 1bb4ead7a5948b674b402661e601fc9ec61d3960.
+Migration 009 adds composite message foreign keys and forward-only transition trigger, validates roles on new writes. Existing role inconsistencies are not retrospectively checked. Runtime remains trusted to initiate valid forward transitions.
+Authenticated read-only unresolved inspection and cursor history endpoints added. Legacy history and send preflight still load full history.
+Concurrent test uses two database connections and a blocked provider, checks duplicate and distinct keys denied, completion and terminal transition denial.
+Manual reconciliation deliberately not exposed: processing may represent a live worker, and no durable link to external governance receipts exists. Do not modify state or replay. Inspect unresolved endpoint, stop affected workers under operator control, inspect provider and governance evidence independently, retain records; use a new conversation only for independent work, not replay. Escalate for explicit reconciliation design. No automatic recovery or summary. Crash subprocess test and API acceptance remain pending. CI pending; no merge/deployment.
