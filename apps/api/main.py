@@ -234,7 +234,11 @@ def get_messages(conversation_id: UUID, owner: UUID = Depends(authenticated_owne
 def send_message(conversation_id: UUID, request: MessageRequest, owner: UUID = Depends(authenticated_owner)):
     trace = observability.start_trace()
     try:
-        require_owner(conversation_service.get(conversation_id).user_id, owner)
+        from core.persistence.conversation_service import PostgresConversationService
+        conversation = (conversation_service.get(conversation_id,recent=True)
+                        if isinstance(conversation_service,PostgresConversationService)
+                        else conversation_service.get(conversation_id))
+        require_owner(conversation.user_id, owner)
         if request.request_key is not None:
             from core.persistence.conversation_service import PostgresConversationService
             if not isinstance(conversation_service, PostgresConversationService):
